@@ -4,7 +4,6 @@
 //
 
 import CoreLocation
-@testable import Tracker
 
 @MainActor
 final class MockLocationManager: LocationManagerProtocol {

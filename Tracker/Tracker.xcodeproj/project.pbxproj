@@ -37,6 +37,14 @@
 			);
 			target = 289D640530B4702A00DDD1DA /* Tracker */;
 		};
+		28CFEC6530BF88D600B2C430 /* Exceptions for "TrackerTests" folder in "Tracker" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Mocks/Modules/Home/Services/Location/MockLocationManager.swift,
+				Mocks/Modules/Home/Services/Location/MockLocationService.swift,
+			);
+			target = 289D640530B4702A00DDD1DA /* Tracker */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -50,6 +58,9 @@
 		};
 		289D641630B4702E00DDD1DA /* TrackerTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				28CFEC6530BF88D600B2C430 /* Exceptions for "TrackerTests" folder in "Tracker" target */,
+			);
 			path = TrackerTests;
 			sourceTree = "<group>";
 		};

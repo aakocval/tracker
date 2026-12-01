@@ -5,6 +5,8 @@
 
 import SwiftUI
 
+/// Generic so `@Bindable` gets a real type (it doesn't work with a protocol): `HomeViewModel` in the app,
+/// or a fake. `@Bindable` gives `$viewModel.x` bindings for the sheet; not `@State`, because the App owns it.
 struct HomeView<ViewModel: HomeViewModelProtocol>: View {
     @Bindable var viewModel: ViewModel
 
@@ -199,7 +201,7 @@ private extension HomeView {
 #Preview {
     NavigationStack {
         HomeView(
-            viewModel: HomeViewModel(locationService: LocationService())
+            viewModel: HomeViewModel(locationService: MockLocationService())
         )
     }
 }

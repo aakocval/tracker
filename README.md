@@ -22,14 +22,7 @@ A SwiftUI app for delivery couriers. Start a tracking session to see your route 
 
 ### Simulating movement
 
-In the Simulator, use **Features → Location**. **City Run** and **Freeway Drive** both move faster than 10 km/h, so they show **Driving**.
-
-The project also includes two routes in `Tracker/Simulation/`:
-
-- `Walk.gpx`: a 7-minute walk around one block at about 5 km/h, which shows **Walking**.
-- `Drive.gpx`: a 7-minute drive around a few blocks at about 40 km/h, which shows **Driving**.
-
-To use one, run the app from Xcode, tap **Start Tracking**, then choose **Debug → Simulate Location → Walk** (or **Drive**).
+Run the app, tap **Start Tracking**, then in the Simulator choose **Features → Location → Freeway Drive**. It starts slowly, so it shows **Walking** first, then **Driving** and **Over 10 km/h** once the speed passes 10 km/h.
 
 ## Running the tests
 
@@ -74,14 +67,31 @@ Tracker/
 │       │           └── Info/    LocationDeniedView
 │       └── Splash/
 │           └── UI/Scenes/Main/  SplashView
-├── TrackerTests/
-│   ├── Mocks/                   MockLocationService, MockLocationManager, CLLocation test helpers
-│   └── Modules/                 mirrors Tracker/Modules
-└── Simulation/                  Walk.gpx, Drive.gpx
+└── TrackerTests/
+    ├── Mocks/                   MockLocationService, MockLocationManager, CLLocation test helpers
+    └── Modules/                 mirrors Tracker/Modules
 docs/screenshots/                README screenshots
 ```
 
 **How a location update reaches the screen:**
+
+```
+HomeView       HomeViewModel                 LocationService            Apple GPS
+   │              │                                 │                         │
+tap Start ─────> startTracking()                    │                         │
+   │              reset + new DistanceTracker       │                         │
+   │              locationEvents() ────────────────>  check permission        │
+   │              <──── return stream ──────────    │ ─── GPS on ──────────>  │
+   │              Task { for await event in stream }│                         │
+   │              │ <──── yield(.location) ─────────│ <──── new location ───  │
+   │              handle → distanceTracker.add()    │                         │
+   │              update location, speed, route     │                         │
+redraw <───────── @Observable change                │                         │
+   │              │           ...every ~1 s...      │                         │
+tap Stop ──────> stopTracking()                     │                         │
+   │              cancel Task ─────────────────────>  stopUpdates():          │
+   │              │                                   GPS off + finish        │
+```
 
 1. `LocationService` receives updates from `CLLocationManager` through its delegate and sends each one out as a `LocationEvent` (`.location` or `.authorizationDenied`).
 2. `HomeViewModel` reads the events with `for await` inside a `Task`. **Start Tracking** starts the task; **Stop Tracking** cancels it and stops the updates.
