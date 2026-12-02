@@ -35,6 +35,7 @@ private extension StatusPillView {
         switch status {
             case .idle: .textSecondary
             case .tracking: .semanticsSuccessText
+            case .onBreak: .semanticsWarningDefault
             case .locationOff: .semanticsErrorText
         }
     }
@@ -43,6 +44,7 @@ private extension StatusPillView {
         switch status {
             case .idle: .iconsSecondary
             case .tracking: .semanticsSuccessDefault
+            case .onBreak: .semanticsWarningDefault
             case .locationOff: .semanticsErrorDefault
         }
     }
@@ -51,6 +53,7 @@ private extension StatusPillView {
         switch status {
             case .idle: .surfacesBackground3
             case .tracking: .semanticsSuccessShade
+            case .onBreak: .semanticsWarningShade
             case .locationOff: .semanticsErrorShade
         }
     }
@@ -61,6 +64,7 @@ private extension StatusPillView {
     VStack {
         StatusPillView(text: "Idle", status: .idle)
         StatusPillView(text: "Tracking", status: .tracking)
+        StatusPillView(text: "On break", status: .onBreak)
         StatusPillView(text: "Location off", status: .locationOff)
     }
 }

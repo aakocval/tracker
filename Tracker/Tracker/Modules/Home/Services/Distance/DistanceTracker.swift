@@ -7,16 +7,12 @@
 
 import CoreLocation
 
-/// Sums the distance between location updates. GPS drifts even when the phone is still,
-/// so each update has to pass a few checks before it counts.
 struct DistanceTracker {
-    /// Readings less accurate than this (in metres) are ignored.
     static let maximumHorizontalAccuracy: CLLocationAccuracy = 20
 
-    /// Movement shorter than this (in metres) is treated as drift.
     static let minimumDistance: CLLocationDistance = 5
 
-    /// Movement faster than this (in m/s) is treated as a GPS jump. 55 m/s is about 200 km/h.
+    /// About 200 km/h. Anything faster is treated as a GPS jump.
     static let maximumSpeed: CLLocationSpeed = 55
 
     enum Outcome: Equatable {
@@ -35,7 +31,7 @@ struct DistanceTracker {
         case tooFast
     }
 
-    let startDate: Date
+    private(set) var startDate: Date
 
     private(set) var totalDistance: CLLocationDistance = 0
 
@@ -54,11 +50,9 @@ struct DistanceTracker {
 extension DistanceTracker {
     @discardableResult
     mutating func add(_ location: CLLocation) -> Outcome {
-        // The first update after starting is often a cached location from earlier.
-        // Checked first so a cached reading is always reported as one, whatever its accuracy.
+        // Checked first so a cached fix is always reported as one, whatever its accuracy.
         guard location.timestamp >= startDate else { return .ignored(.beforeSessionStart) }
 
-        // Core Location reports a negative accuracy when the reading is invalid.
         guard location.horizontalAccuracy >= 0 else { return .ignored(.invalidAccuracy) }
 
         guard location.horizontalAccuracy <= Self.maximumHorizontalAccuracy else {
@@ -74,8 +68,7 @@ extension DistanceTracker {
 
         let distance = location.distance(from: lastLocation)
 
-        // Two readings that are each off by up to their accuracy can be that far apart
-        // while the phone is standing still.
+        // Two readings each off by up to their accuracy can be this far apart while standing still.
         let driftThreshold = max(
             Self.minimumDistance,
             location.horizontalAccuracy + lastLocation.horizontalAccuracy
@@ -93,6 +86,13 @@ extension DistanceTracker {
         self.lastLocation = location
         jumpCandidate = nil
         return .added
+    }
+
+    /// Keeps the distance but forgets the last location, so ground covered during a break is never added.
+    mutating func resume(at date: Date) {
+        startDate = date
+        lastLocation = nil
+        jumpCandidate = nil
     }
 }
 

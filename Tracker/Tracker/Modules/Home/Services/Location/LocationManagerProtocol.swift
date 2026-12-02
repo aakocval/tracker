@@ -7,7 +7,6 @@
 
 import CoreLocation
 
-/// The parts of `CLLocationManager` that `LocationService` uses, so tests can pass a mock.
 protocol LocationManagerProtocol: AnyObject {
     var delegate: CLLocationManagerDelegate? { get set }
     var desiredAccuracy: CLLocationAccuracy { get set }
@@ -15,6 +14,7 @@ protocol LocationManagerProtocol: AnyObject {
     var activityType: CLActivityType { get set }
 
     var authorizationStatus: CLAuthorizationStatus { get }
+    var accuracyAuthorization: CLAccuracyAuthorization { get }
 
     func requestWhenInUseAuthorization()
     func startUpdatingLocation()

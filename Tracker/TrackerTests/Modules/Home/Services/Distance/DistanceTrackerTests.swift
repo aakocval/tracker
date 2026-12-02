@@ -197,4 +197,34 @@ struct DistanceTrackerTests {
         #expect(outcome == .ignored(.outOfOrder))
         #expect(sut.totalDistance == 0)
     }
+
+    // MARK: Breaks
+
+    @Test("resuming after a break keeps the distance but adds nothing covered during the break")
+    func resumingKeepsDistanceButSkipsTheBreak() {
+        var sut = makeSUT()
+        sut.add(.test(north: 0, at: 1))
+        sut.add(.test(north: 100, at: 21))
+
+        sut.resume(at: CLLocation.testStartDate.addingTimeInterval(600))
+        // Driven 1.9 km during the break, at a plausible speed, then 100 m more after it.
+        let first = sut.add(.test(north: 2_000, at: 601))
+        let second = sut.add(.test(north: 2_100, at: 621))
+
+        #expect(first == .started)
+        #expect(second == .added)
+        #expect(abs(sut.totalDistance - 200) < 1)
+    }
+
+    @Test("resuming ignores readings from before the break ended")
+    func resumingIgnoresReadingsFromBeforeTheBreakEnded() {
+        var sut = makeSUT()
+        sut.add(.test(north: 0, at: 1))
+
+        sut.resume(at: CLLocation.testStartDate.addingTimeInterval(600))
+        let outcome = sut.add(.test(north: 500, at: 300))
+
+        #expect(outcome == .ignored(.beforeSessionStart))
+        #expect(sut.lastLocation == nil)
+    }
 }

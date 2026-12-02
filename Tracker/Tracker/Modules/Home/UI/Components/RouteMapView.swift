@@ -9,16 +9,18 @@ import MapKit
 import SwiftUI
 
 struct RouteMapView: View {
-    let route: [CLLocationCoordinate2D]
+    let routeSegments: [[CLLocationCoordinate2D]]
     let currentLocation: CLLocation?
 
     @State private var position: MapCameraPosition = .automatic
 
     var body: some View {
         Map(position: $position) {
-            if route.count > 1 {
-                MapPolyline(coordinates: route)
-                    .stroke(Color.surfacesBrandDefault, lineWidth: 5)
+            ForEach(Array(routeSegments.enumerated()), id: \.offset) { _, segment in
+                if segment.count > 1 {
+                    MapPolyline(coordinates: segment)
+                        .stroke(Color.surfacesBrandDefault, lineWidth: 5)
+                }
             }
 
             if let currentLocation {
@@ -43,7 +45,7 @@ struct RouteMapView: View {
 
 #if DEBUG
 #Preview {
-    RouteMapView(route: [], currentLocation: nil)
+    RouteMapView(routeSegments: [], currentLocation: nil)
         .frame(height: 260)
 }
 #endif

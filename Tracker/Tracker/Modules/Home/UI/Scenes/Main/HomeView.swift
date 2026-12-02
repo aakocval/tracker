@@ -5,8 +5,7 @@
 
 import SwiftUI
 
-/// Generic so `@Bindable` gets a real type (it doesn't work with a protocol): `HomeViewModel` in the app,
-/// or a fake. `@Bindable` gives `$viewModel.x` bindings for the sheet; not `@State`, because the App owns it.
+/// Generic because `@Bindable` needs a concrete type, not a protocol.
 struct HomeView<ViewModel: HomeViewModelProtocol>: View {
     @Bindable var viewModel: ViewModel
 
@@ -37,6 +36,7 @@ struct HomeView<ViewModel: HomeViewModelProtocol>: View {
         }
         .sheet(isPresented: $viewModel.isShowingLocationDenied) {
             LocationDeniedView(
+                issue: viewModel.locationIssue ?? .denied,
                 onOpenSettings: openAppSettings,
                 onDismiss: { viewModel.isShowingLocationDenied = false }
             )
@@ -57,7 +57,8 @@ struct HomeView<ViewModel: HomeViewModelProtocol>: View {
 private extension HomeView {
     @ViewBuilder
     func bannerView() -> some View {
-        if viewModel.isLocationDenied {
+        switch viewModel.locationIssue {
+        case .denied:
             TrackingBannerView(
                 systemImage: "location.slash.fill",
                 title: "Location access is off",
@@ -68,11 +69,37 @@ private extension HomeView {
                 actionColor: .semanticsErrorText,
                 action: viewModel.turnOnLocationTapped
             )
+
+        case .preciseLocationOff:
+            TrackingBannerView(
+                systemImage: "scope",
+                title: "Precise Location is off",
+                message: "Tracker can’t measure your delivery distance accurately without it.",
+                tint: .semanticsErrorDark,
+                background: .semanticsErrorShade,
+                actionTitle: "How to turn it on",
+                actionColor: .semanticsErrorText,
+                action: viewModel.turnOnLocationTapped
+            )
+
+        case nil:
+            if viewModel.isOnBreak {
+                TrackingBannerView(
+                    systemImage: "cup.and.saucer.fill",
+                    title: "You’re on a break",
+                    message: "Distance is paused. Nothing you cover until you resume is counted.",
+                    tint: .semanticsWarningDefault,
+                    background: .semanticsWarningShade,
+                    actionTitle: "Resume work",
+                    actionColor: .semanticsWarningDefault,
+                    action: viewModel.breakButtonTapped
+                )
+            }
         }
     }
 
     func mapCardView() -> some View {
-        RouteMapView(route: viewModel.route, currentLocation: viewModel.currentLocation)
+        RouteMapView(routeSegments: viewModel.routeSegments, currentLocation: viewModel.currentLocation)
             .frame(height: 260)
             .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
             .overlay(alignment: .top) {
@@ -151,17 +178,34 @@ private extension HomeView {
     }
 
     func trackingButtonView() -> some View {
-        Button(action: viewModel.trackingButtonTapped) {
-            Label(
-                viewModel.trackingButtonTitle,
-                systemImage: viewModel.isTracking ? "stop.fill" : "location.fill"
-            )
-            .textStyle(.bodySemibold)
-            .frame(maxWidth: .infinity)
+        HStack(spacing: Spacing.sm) {
+            if viewModel.isTracking {
+                Button(action: viewModel.breakButtonTapped) {
+                    Label(
+                        viewModel.breakButtonTitle,
+                        systemImage: viewModel.isOnBreak ? "play.fill" : "cup.and.saucer.fill"
+                    )
+                    .textStyle(.bodySemibold)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .tint(viewModel.isOnBreak ? Color.surfacesBrandDefault : Color.semanticsWarningDefault)
+            }
+
+            Button(action: viewModel.trackingButtonTapped) {
+                Label(
+                    viewModel.trackingButtonTitle,
+                    systemImage: viewModel.isTracking ? "stop.fill" : "location.fill"
+                )
+                .textStyle(.bodySemibold)
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(viewModel.isTracking ? Color.semanticsErrorDefault : Color.surfacesBrandDefault)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(viewModel.isTracking ? Color.semanticsErrorDefault : Color.surfacesBrandDefault)
+        .animation(.default, value: viewModel.isTracking)
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.sm)
         .background(.bar)

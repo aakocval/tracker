@@ -5,10 +5,16 @@
 
 import CoreLocation
 
+// Also in the app target for previews; Testing is only importable in the test target.
+#if canImport(Testing)
+@testable import Tracker
+#endif
+
 @MainActor
 final class MockLocationManager: LocationManagerProtocol {
     weak var delegate: CLLocationManagerDelegate?
     var authorizationStatus: CLAuthorizationStatus = .notDetermined
+    var accuracyAuthorization: CLAccuracyAuthorization = .fullAccuracy
     var desiredAccuracy: CLLocationAccuracy = kCLLocationAccuracyHundredMeters
     var distanceFilter: CLLocationDistance = 100
     var activityType: CLActivityType = .other

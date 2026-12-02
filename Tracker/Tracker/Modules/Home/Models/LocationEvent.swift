@@ -10,4 +10,5 @@ import CoreLocation
 enum LocationEvent: Equatable {
     case location(CLLocation)
     case authorizationDenied
+    case preciseLocationOff
 }

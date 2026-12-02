@@ -20,7 +20,6 @@ struct LocationServiceTests {
         return LocationService(manager: manager)
     }
 
-    /// Reads the stream until it finishes.
     private func events(of stream: AsyncStream<LocationEvent>) async -> [LocationEvent] {
         var events: [LocationEvent] = []
         for await event in stream {
@@ -119,6 +118,45 @@ struct LocationServiceTests {
         sut.stopUpdates()
 
         #expect(await events(of: stream) == [.authorizationDenied])
+    }
+
+    @Test("reports Precise Location off instead of starting updates when it's already off")
+    func reportsPreciseLocationOffWhenAlreadyOff() async {
+        let sut = makeSUT(status: .authorizedWhenInUse)
+        manager.accuracyAuthorization = .reducedAccuracy
+
+        let stream = sut.locationEvents()
+        sut.stopUpdates()
+
+        #expect(await events(of: stream) == [.preciseLocationOff])
+        #expect(manager.startUpdatingLocationCallCount == 0)
+    }
+
+    @Test("reports Precise Location off when it's turned off while tracking")
+    func reportsPreciseLocationOffWhileTracking() async {
+        let sut = makeSUT(status: .authorizedWhenInUse)
+        let stream = sut.locationEvents()
+
+        manager.accuracyAuthorization = .reducedAccuracy
+        sut.locationManagerDidChangeAuthorization(delegateManager)
+        sut.stopUpdates()
+
+        #expect(await events(of: stream) == [.preciseLocationOff])
+        #expect(manager.startUpdatingLocationCallCount == 1)
+    }
+
+    @Test("reports Precise Location off when the user allows only approximate location")
+    func reportsPreciseLocationOffWhenAllowedApproximate() async {
+        let sut = makeSUT(status: .notDetermined)
+        let stream = sut.locationEvents()
+
+        manager.authorizationStatus = .authorizedWhenInUse
+        manager.accuracyAuthorization = .reducedAccuracy
+        sut.locationManagerDidChangeAuthorization(delegateManager)
+        sut.stopUpdates()
+
+        #expect(await events(of: stream) == [.preciseLocationOff])
+        #expect(manager.startUpdatingLocationCallCount == 0)
     }
 
     // MARK: Stopping

@@ -8,5 +8,6 @@
 enum TrackingStatus {
     case idle
     case tracking
+    case onBreak
     case locationOff
 }

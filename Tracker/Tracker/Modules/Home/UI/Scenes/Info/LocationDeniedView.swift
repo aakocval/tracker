@@ -8,23 +8,24 @@
 import SwiftUI
 
 struct LocationDeniedView: View {
+    var issue: LocationIssue = .denied
     let onOpenSettings: VoidResult
     let onDismiss: VoidResult
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "location.slash.fill")
+            Image(systemName: issue == .preciseLocationOff ? "scope" : "location.slash.fill")
                 .font(.system(size: 28))
                 .foregroundStyle(Color.semanticsErrorDefault)
                 .frame(width: 64, height: 64)
                 .background(Color.semanticsErrorShade, in: Circle())
                 .padding(.top, Spacing.xl)
 
-            Text("Turn on location access")
+            Text(issue == .preciseLocationOff ? "Turn on Precise Location" : "Turn on location access")
                 .textStyle(.title2)
                 .foregroundStyle(Color.textPrimary)
 
-            Text("Distance is part of how you’re paid, so Tracker needs your location while the app is open.")
+            Text(message)
                 .textStyle(.subheadlineRegular)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
@@ -32,8 +33,12 @@ struct LocationDeniedView: View {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 stepView(1, "Open **Settings**")
                 stepView(2, "Tap **Location**")
-                stepView(3, "Choose **While Using the App**")
-                stepView(4, "Turn on **Precise Location**")
+                if issue == .preciseLocationOff {
+                    stepView(3, "Turn on **Precise Location**")
+                } else {
+                    stepView(3, "Choose **While Using the App**")
+                    stepView(4, "Turn on **Precise Location**")
+                }
             }
             .textStyle(.subheadlineRegular)
             .foregroundStyle(Color.textPrimary)
@@ -65,6 +70,15 @@ struct LocationDeniedView: View {
 // MARK: - Helpers
 
 private extension LocationDeniedView {
+    var message: String {
+        switch issue {
+        case .denied:
+            "Distance is part of how you’re paid, so Tracker needs your location while the app is open."
+        case .preciseLocationOff:
+            "Tracking stopped because Precise Location is off. Approximate location is too rough to measure the distance you’re paid for."
+        }
+    }
+
     func stepView(
         _ number: Int,
         _ text: LocalizedStringKey
@@ -80,7 +94,11 @@ private extension LocationDeniedView {
 }
 
 #if DEBUG
-#Preview {
+#Preview("Denied") {
     LocationDeniedView(onOpenSettings: {}, onDismiss: {})
+}
+
+#Preview("Precise Location off") {
+    LocationDeniedView(issue: .preciseLocationOff, onOpenSettings: {}, onDismiss: {})
 }
 #endif

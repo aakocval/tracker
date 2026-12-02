@@ -10,13 +10,24 @@ import Testing
 @MainActor
 @Suite("HomeViewModel")
 struct HomeViewModelTests {
+    private final class Clock {
+        var now = CLLocation.testStartDate
+    }
+
     private let locationService = MockLocationService()
+    private let clock = Clock()
 
     private func makeSUT() -> HomeViewModel {
         HomeViewModel(
             locationService: locationService,
-            now: { CLLocation.testStartDate }
+            now: { [clock] in clock.now }
         )
+    }
+
+    /// Resumes from a break and waits until every scripted event has been handled.
+    private func resume(_ sut: HomeViewModel) async {
+        sut.breakButtonTapped()
+        await sut.trackingTask?.value
     }
 
     /// Starts tracking and waits until every scripted event has been handled.
@@ -131,6 +142,81 @@ struct HomeViewModelTests {
         #expect(sut.isShowingLocationDenied)
     }
 
+    @Test("Precise Location turned off while tracking stops tracking and shows the sheet")
+    func preciseLocationOffStopsTracking() async {
+        locationService.events = [
+            .location(.test(north: 0, at: 1)),
+            .location(.test(north: 100, at: 21)),
+            .preciseLocationOff
+        ]
+        let sut = makeSUT()
+
+        await startTracking(sut)
+
+        #expect(!sut.isTracking)
+        #expect(!sut.isLocationDenied)
+        #expect(sut.locationIssue == .preciseLocationOff)
+        #expect(sut.status == .locationOff)
+        #expect(sut.statusText == "Precise off")
+        #expect(sut.isShowingLocationDenied)
+        #expect(sut.distanceText == "100 m")
+        #expect(locationService.stopUpdatesCallCount == 1)
+    }
+
+    @Test("a first-time grant with Precise Location off shows the Precise Location sheet and banner")
+    func firstTimeApproximateGrantShowsPreciseLocationIssue() async {
+        locationService.authorizationStatus = .notDetermined
+        let sut = makeSUT()
+
+        // The user allows access in the popup but leaves Precise Location off.
+        locationService.authorizationStatus = .authorizedWhenInUse
+        locationService.accuracyAuthorization = .reducedAccuracy
+        locationService.events = [.preciseLocationOff]
+        await startTracking(sut)
+
+        #expect(!sut.isTracking)
+        #expect(sut.locationIssue == .preciseLocationOff)
+        #expect(sut.status == .locationOff)
+        #expect(sut.statusText == "Precise off")
+        #expect(sut.isShowingLocationDenied)
+    }
+
+    @Test("start when Precise Location is already off shows the sheet without starting updates")
+    func startWhenPreciseLocationOffShowsSheet() {
+        locationService.accuracyAuthorization = .reducedAccuracy
+        let sut = makeSUT()
+
+        sut.trackingButtonTapped()
+
+        #expect(!sut.isTracking)
+        #expect(sut.locationIssue == .preciseLocationOff)
+        #expect(locationService.locationEventsCallCount == 0)
+        #expect(sut.isShowingLocationDenied)
+    }
+
+    @Test("denied access is shown as denied even when Precise Location is also off")
+    func deniedWinsOverPreciseLocationOff() {
+        locationService.authorizationStatus = .denied
+        locationService.accuracyAuthorization = .reducedAccuracy
+
+        let sut = makeSUT()
+
+        #expect(sut.locationIssue == .denied)
+        #expect(sut.statusText == "Location off")
+    }
+
+    @Test("refreshing picks up Precise Location turned back on in Settings")
+    func refreshPicksUpPreciseLocationTurnedBackOn() {
+        locationService.accuracyAuthorization = .reducedAccuracy
+        let sut = makeSUT()
+
+        locationService.accuracyAuthorization = .fullAccuracy
+        sut.refreshAuthorizationStatus()
+
+        #expect(sut.locationIssue == nil)
+        #expect(sut.status == .idle)
+    }
+
     @Test("tapping the banner shows the denied sheet")
     func turnOnLocationShowsDeniedSheet() {
         let sut = makeSUT()
@@ -169,12 +255,12 @@ struct HomeViewModelTests {
         #expect(sut.distanceText.hasPrefix("1."))
     }
 
-    @Test("ignored readings update the location but not the distance or route")
-    func ignoredReadingsDontAddDistanceOrRoute() async {
-        let inaccurate = CLLocation.test(north: 100, accuracy: 50, at: 21)
+    @Test("drift readings update the location but not the distance or route")
+    func driftReadingsDontAddDistanceOrRoute() async {
+        let drift = CLLocation.test(north: 2, at: 21)
         locationService.events = [
             .location(.test(north: 0, at: 1)),
-            .location(inaccurate)
+            .location(drift)
         ]
         let sut = makeSUT()
 
@@ -182,7 +268,29 @@ struct HomeViewModelTests {
 
         #expect(sut.distanceText == "0 m")
         #expect(sut.route.count == 1)
-        #expect(sut.currentLocation == inaccurate)
+        #expect(sut.currentLocation == drift)
+    }
+
+    @Test("rough or invalid readings don't move the location or set a speed", arguments: [
+        CLLocationAccuracy(2_000),
+        -1
+    ])
+    func roughReadingsDontMoveLocationOrSetSpeed(accuracy: CLLocationAccuracy) async {
+        let first = CLLocation.test(north: 0, at: 1)
+        // 1.5 km away 10 s later: about 540 km/h if it were used.
+        locationService.events = [
+            .location(first),
+            .location(.test(north: 1_500, accuracy: accuracy, at: 11))
+        ]
+        let sut = makeSUT()
+
+        await startTracking(sut)
+
+        #expect(sut.currentLocation == first)
+        #expect(sut.speed == nil)
+        #expect(sut.activity == .none)
+        #expect(sut.distanceText == "0 m")
+        #expect(sut.route.count == 1)
     }
 
     @Test("locations from before the session started are not counted")
@@ -421,5 +529,123 @@ struct HomeViewModelTests {
         #expect(sut.speed == nil)
         #expect(sut.activity == .none)
         #expect(sut.activityText == "Not tracking")
+    }
+
+    // MARK: Breaks
+
+    @Test("taking a break stops updates and keeps the distance")
+    func takingABreakStopsUpdatesAndKeepsDistance() async {
+        locationService.events = [
+            .location(.test(north: 0, at: 1)),
+            .location(.test(north: 100, speed: 15, at: 21))
+        ]
+        let sut = makeSUT()
+        await startTracking(sut)
+
+        sut.breakButtonTapped()
+
+        #expect(sut.isTracking)
+        #expect(sut.isOnBreak)
+        #expect(sut.trackingTask == nil)
+        #expect(locationService.stopUpdatesCallCount == 1)
+        #expect(sut.distanceText == "100 m")
+        #expect(sut.status == .onBreak)
+        #expect(sut.statusText == "On break")
+        #expect(sut.breakButtonTitle == "Resume Work")
+        #expect(sut.trackingButtonTitle == "Stop Tracking")
+        #expect(sut.speedText == "—")
+        #expect(sut.activity == .none)
+        #expect(sut.activityText == "On break")
+        #expect(sut.activitySymbolName == "cup.and.saucer.fill")
+    }
+
+    @Test("resuming doesn't count the distance covered during the break")
+    func resumingDoesNotCountTheBreak() async {
+        locationService.events = [
+            .location(.test(north: 0, at: 1)),
+            .location(.test(north: 100, at: 21))
+        ]
+        let sut = makeSUT()
+        await startTracking(sut)
+        sut.breakButtonTapped()
+
+        // Drove 1.9 km during a 10-minute break. Core Location first resends its cached fix.
+        clock.now = CLLocation.testStartDate.addingTimeInterval(600)
+        locationService.events = [
+            .location(.test(north: 100, at: 21)),
+            .location(.test(north: 2_000, at: 601)),
+            .location(.test(north: 2_100, at: 621))
+        ]
+        await resume(sut)
+
+        #expect(sut.isTracking)
+        #expect(!sut.isOnBreak)
+        #expect(sut.status == .tracking)
+        #expect(sut.breakButtonTitle == "Take a Break")
+        #expect(locationService.locationEventsCallCount == 2)
+        // About 2,100 m if the break were counted.
+        #expect(abs(sut.distance - 200) < 2)
+        #expect(sut.routeSegments.map(\.count) == [2, 2])
+        #expect(sut.route.count == 4)
+    }
+
+    @Test("doesn't work out a speed across the break")
+    func doesNotWorkOutSpeedAcrossTheBreak() async {
+        locationService.events = [.location(.test(north: 0, at: 1))]
+        let sut = makeSUT()
+        await startTracking(sut)
+        sut.breakButtonTapped()
+
+        clock.now = CLLocation.testStartDate.addingTimeInterval(600)
+        locationService.events = [.location(.test(north: 2_000, at: 601))]
+        await resume(sut)
+
+        #expect(sut.speed == nil)
+    }
+
+    @Test("the break button does nothing when not tracking")
+    func breakButtonDoesNothingWhenNotTracking() {
+        let sut = makeSUT()
+
+        sut.breakButtonTapped()
+
+        #expect(!sut.isOnBreak)
+        #expect(sut.status == .idle)
+        #expect(locationService.stopUpdatesCallCount == 0)
+    }
+
+    @Test("stopping during a break ends the session")
+    func stoppingDuringABreakEndsTheSession() async {
+        locationService.events = [
+            .location(.test(north: 0, at: 1)),
+            .location(.test(north: 100, at: 21))
+        ]
+        let sut = makeSUT()
+        await startTracking(sut)
+        sut.breakButtonTapped()
+
+        sut.trackingButtonTapped()
+
+        #expect(!sut.isTracking)
+        #expect(!sut.isOnBreak)
+        #expect(sut.status == .idle)
+        #expect(sut.distanceText == "100 m")
+        #expect(sut.activityText == "Not tracking")
+    }
+
+    @Test("resuming with Precise Location off stays on break and shows the sheet")
+    func resumingWithPreciseLocationOffStaysOnBreak() async {
+        locationService.events = [.location(.test(at: 1))]
+        let sut = makeSUT()
+        await startTracking(sut)
+        sut.breakButtonTapped()
+
+        locationService.accuracyAuthorization = .reducedAccuracy
+        sut.refreshAuthorizationStatus()
+        sut.breakButtonTapped()
+
+        #expect(sut.isOnBreak)
+        #expect(sut.isShowingLocationDenied)
+        #expect(locationService.locationEventsCallCount == 1)
     }
 }

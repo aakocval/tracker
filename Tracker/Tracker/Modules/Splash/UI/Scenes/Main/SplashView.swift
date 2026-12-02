@@ -5,8 +5,7 @@
 
 import SwiftUI
 
-/// Shown briefly at launch. It matches the system launch screen (brand blue and the logo),
-/// so the hand-over is seamless, then adds the app name.
+/// Matches the system launch screen so the hand-over is seamless.
 struct SplashView: View {
     static let displayDuration: Duration = .seconds(1.2)
 
@@ -19,7 +18,7 @@ struct SplashView: View {
             Color.surfacesBrandDefault
                 .ignoresSafeArea()
 
-            // The logo stays exactly where the launch screen put it; the text sits below it.
+            // The logo stays where the launch screen put it.
             Image(.logo)
                 .overlay(alignment: .bottom) {
                     textView()

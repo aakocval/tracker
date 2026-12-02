@@ -9,15 +9,18 @@ import Foundation
 @Observable
 final class HomeViewModel: HomeViewModelProtocol {
     var isTracking = false
+    var isOnBreak = false
     var isShowingLocationDenied = false
     var currentLocation: CLLocation?
-    var route: [CLLocationCoordinate2D] = []
+    /// One per stretch of work, so the map doesn't draw a line across a break.
+    var routeSegments: [[CLLocationCoordinate2D]] = []
 
     /// Kept so tests can wait for the updates they sent to be handled.
     private(set) var trackingTask: Task<Void, Never>?
     private(set) var speed: CLLocationSpeed?
 
     private var authorizationStatus: CLAuthorizationStatus
+    private var accuracyAuthorization: CLAccuracyAuthorization
     private var distanceTracker: DistanceTracker?
     private var previousLocation: CLLocation?
 
@@ -31,6 +34,7 @@ final class HomeViewModel: HomeViewModelProtocol {
         self.locationService = locationService
         self.now = now
         self.authorizationStatus = locationService.authorizationStatus
+        self.accuracyAuthorization = locationService.accuracyAuthorization
     }
 }
 
@@ -39,6 +43,7 @@ final class HomeViewModel: HomeViewModelProtocol {
 extension HomeViewModel {
     func refreshAuthorizationStatus() {
         authorizationStatus = locationService.authorizationStatus
+        accuracyAuthorization = locationService.accuracyAuthorization
     }
 
     func trackingButtonTapped() {
@@ -49,6 +54,14 @@ extension HomeViewModel {
         }
     }
 
+    func breakButtonTapped() {
+        if isOnBreak {
+            resumeFromBreak()
+        } else {
+            startBreak()
+        }
+    }
+
     func turnOnLocationTapped() {
         isShowingLocationDenied = true
     }
@@ -56,7 +69,7 @@ extension HomeViewModel {
     func startTracking() {
         guard !isTracking else { return }
 
-        guard !isLocationDenied else {
+        guard locationIssue == nil else {
             isShowingLocationDenied = true
             return
         }
@@ -64,28 +77,45 @@ extension HomeViewModel {
         currentLocation = nil
         previousLocation = nil
         speed = nil
-        route = []
+        routeSegments = []
         isTracking = true
+        isOnBreak = false
         distanceTracker = DistanceTracker(startDate: now())
 
-        let events = locationService.locationEvents()
-        trackingTask = Task { [weak self] in
-            for await event in events {
-                guard let self else { return }
-
-                self.handle(event)
-            }
-        }
+        startLocationUpdates()
     }
 
     func stopTracking() {
         guard isTracking else { return }
 
-        trackingTask?.cancel()
-        trackingTask = nil
-        locationService.stopUpdates()
+        stopLocationUpdates()
         isTracking = false
+        isOnBreak = false
         speed = nil
+    }
+
+    func startBreak() {
+        guard isTracking, !isOnBreak else { return }
+
+        stopLocationUpdates()
+        isOnBreak = true
+        speed = nil
+        previousLocation = nil
+    }
+
+    func resumeFromBreak() {
+        guard isTracking, isOnBreak else { return }
+
+        guard locationIssue == nil else {
+            isShowingLocationDenied = true
+            return
+        }
+
+        isOnBreak = false
+
+        distanceTracker?.resume(at: now())
+
+        startLocationUpdates()
     }
 }
 
@@ -101,15 +131,29 @@ private extension HomeViewModel {
                 authorizationStatus = .denied
                 stopTracking()
                 isShowingLocationDenied = true
+
+            case .preciseLocationOff:
+                // Also refreshed so a first-time "approximate only" grant isn't still seen as not determined.
+                authorizationStatus = locationService.authorizationStatus
+                accuracyAuthorization = .reducedAccuracy
+                stopTracking()
+                isShowingLocationDenied = true
         }
     }
 
     func handleLocation(_ location: CLLocation) {
+        // An update already on its way when the break started.
+        guard !isOnBreak else { return }
+
         let outcome = distanceTracker?.add(location)
 
-        // Core Location sends its last cached location when updates start, e.g. the end of
-        // the previous trip. It isn't where the user is now, so it mustn't set location, speed or activity.
-        guard outcome != .ignored(.beforeSessionStart) else { return }
+        // Cached fixes aren't where the user is now, and rough ones would move the pin and fake a speed.
+        switch outcome {
+        case .ignored(.beforeSessionStart), .ignored(.lowAccuracy), .ignored(.invalidAccuracy):
+            return
+        default:
+            break
+        }
 
         currentLocation = location
 
@@ -117,33 +161,59 @@ private extension HomeViewModel {
         speed = isJump ? reportedSpeed(of: location) ?? speed : speed(of: location)
         previousLocation = location
 
-        // Only locations that count towards the distance are drawn on the map.
+        // `.started` only happens at the start of a session or after a break, so it begins a new segment.
         switch outcome {
-        case .started, .added:
-            route.append(location.coordinate)
+        case .started:
+            routeSegments.append([location.coordinate])
+
+        case .added:
+            appendToLastSegment(location.coordinate)
 
         case .restarted:
-            if !route.isEmpty {
-                route.removeLast()
+            if routeSegments.last?.isEmpty == false {
+                routeSegments[routeSegments.count - 1].removeLast()
             }
-            route.append(location.coordinate)
+            appendToLastSegment(location.coordinate)
 
         case .ignored, nil:
             break
         }
+    }
+
+    func appendToLastSegment(_ coordinate: CLLocationCoordinate2D) {
+        if routeSegments.isEmpty {
+            routeSegments.append([])
+        }
+        routeSegments[routeSegments.count - 1].append(coordinate)
     }
 }
 
 // MARK: - Helpers
 
 private extension HomeViewModel {
+    func startLocationUpdates() {
+        let events = locationService.locationEvents()
+        trackingTask = Task { [weak self] in
+            for await event in events {
+                guard let self else { return }
+
+                self.handle(event)
+            }
+        }
+    }
+
+    func stopLocationUpdates() {
+        trackingTask?.cancel()
+        trackingTask = nil
+        locationService.stopUpdates()
+    }
+
     func reportedSpeed(of location: CLLocation) -> CLLocationSpeed? {
         location.speed >= 0 ? location.speed : nil
     }
 
-    /// Works out speed from the previous update when the device reports none, e.g. in GPX simulation.
+    /// Falls back to the distance from the previous update when the device reports no speed, e.g. in GPX simulation.
     func speed(of location: CLLocation) -> CLLocationSpeed? {
-        // Core Location reports -1 when the speed is invalid.
         guard location.speed < 0 else { return location.speed }
         guard let previousLocation else { return nil }
 
@@ -157,7 +227,6 @@ private extension HomeViewModel {
 // MARK: - Computed Properties
 
 extension HomeViewModel {
-    /// 10 km/h in metres per second.
     static let drivingSpeedThreshold: CLLocationSpeed = 10 / 3.6
 
     var isDriving: Bool {
@@ -170,7 +239,6 @@ extension HomeViewModel {
         return String(format: "%.1f km/h", speed * 3.6)
     }
 
-    /// Only shown while moving faster than the driving threshold.
     var speedThresholdText: String? {
         isDriving ? "Over 10 km/h" : nil
     }
@@ -182,7 +250,7 @@ extension HomeViewModel {
 
     var activityText: String {
         switch activity {
-        case .none: isTracking ? "—" : "Not tracking"
+        case .none: isOnBreak ? "On break" : isTracking ? "—" : "Not tracking"
         case .walking: "Walking"
         case .driving: "Driving"
         }
@@ -190,7 +258,7 @@ extension HomeViewModel {
 
     var activitySymbolName: String? {
         switch activity {
-        case .none: nil
+        case .none: isOnBreak ? "cup.and.saucer.fill" : nil
         case .walking: "figure.walk"
         case .driving: "car.fill"
         }
@@ -200,8 +268,17 @@ extension HomeViewModel {
         authorizationStatus == .denied || authorizationStatus == .restricted
     }
 
+    var locationIssue: LocationIssue? {
+        if isLocationDenied { return .denied }
+        if authorizationStatus != .notDetermined, accuracyAuthorization == .reducedAccuracy {
+            return .preciseLocationOff
+        }
+        return nil
+    }
+
     var status: TrackingStatus {
-        if isLocationDenied { return .locationOff }
+        if locationIssue != nil { return .locationOff }
+        if isOnBreak { return .onBreak }
         return isTracking ? .tracking : .idle
     }
 
@@ -209,7 +286,8 @@ extension HomeViewModel {
         switch status {
             case .idle: "Idle"
             case .tracking: "Tracking"
-            case .locationOff: "Location off"
+            case .onBreak: "On break"
+            case .locationOff: locationIssue == .preciseLocationOff ? "Precise off" : "Location off"
         }
     }
 
@@ -225,6 +303,14 @@ extension HomeViewModel {
 
     var trackingButtonTitle: String {
         isTracking ? "Stop Tracking" : "Start Tracking"
+    }
+
+    var breakButtonTitle: String {
+        isOnBreak ? "Resume Work" : "Take a Break"
+    }
+
+    var route: [CLLocationCoordinate2D] {
+        routeSegments.flatMap { $0 }
     }
 
     var distance: CLLocationDistance {
